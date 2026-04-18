@@ -1,0 +1,49 @@
+name: PerfecTemp
+options:
+  bundleIdPrefix: com.perfectemp
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+packages:
+  PerfecTempEngine:
+    path: ./PerfecTempEngine
+
+targets:
+  PerfecTemp:
+    type: application
+    platform: iOS
+    sources:
+      - path: PerfecTemp
+    resources:
+      - path: PerfecTemp/Resources
+    dependencies:
+      - package: PerfecTempEngine
+        product: PerfecTempEngine
+    info:
+      path: PerfecTemp/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: PerfecTemp
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSBluetoothAlwaysUsageDescription: "PerfecTemp uses Bluetooth to connect to your CXL001 meat thermometer probe."
+        NSBluetoothPeripheralUsageDescription: "PerfecTemp connects to your CXL001 meat thermometer probe."
+        UIBackgroundModes:
+          - bluetooth-central
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.perfectemp.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.10"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: AV39AJYC85
+        ENABLE_PREVIEWS: YES
+        SWIFT_STRICT_CONCURRENCY: minimal
