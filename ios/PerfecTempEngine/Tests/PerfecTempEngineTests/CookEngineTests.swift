@@ -27,8 +27,8 @@ final class CookEngineTests: XCTestCase {
         }
     }
 
-    func testTenProfiles() {
-        XCTAssertEqual(MeatProfiles.all.count, 10)
+    func testProfileCount() {
+        XCTAssertEqual(MeatProfiles.all.count, 12)
     }
 
     func testEveryProfileHasValidDefaultDoneness() {

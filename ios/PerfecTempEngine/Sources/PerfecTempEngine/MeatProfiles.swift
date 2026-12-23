@@ -178,6 +178,18 @@ public enum MeatProfiles {
             defaultDonenessId: "juicy_60", userSelectableDoneness: false
         ),
         MeatProfile(
+            id: "chicken_tenderloin", label: "Chicken Tenderloin", icon: "bird",
+            cutClass: .poultry, surfaceContaminatedOnly: false,
+            pathogenIds: ["salmonella_chicken", "listeria_chicken"],
+            doneness: [
+                .init(id: "juicy_60", label: "Juicy", targetCoreC: 60, textureWindowC: 58...63,
+                      minLogReduction: ["salmonella_chicken": 7.0, "listeria_chicken": 7.0],
+                      summary: "Earliest-pull, safest via time-integral pasteurization. Thin cut heats quickly."),
+            ],
+            diffusivityM2S: 1.35e-7, geometryShape: .slab, defaultThicknessM: 0.010,
+            defaultDonenessId: "juicy_60", userSelectableDoneness: false
+        ),
+        MeatProfile(
             id: "chicken_thigh", label: "Chicken Thigh", icon: "bird",
             cutClass: .poultry, surfaceContaminatedOnly: false,
             pathogenIds: ["salmonella_chicken"],
@@ -188,6 +200,18 @@ public enum MeatProfiles {
             ],
             diffusivityM2S: 1.35e-7, geometryShape: .slab, defaultThicknessM: 0.025,
             defaultDonenessId: "tender_62", userSelectableDoneness: false
+        ),
+        MeatProfile(
+            id: "chicken_leg_bone_in", label: "Chicken Leg (bone-in)", icon: "bird",
+            cutClass: .poultry, surfaceContaminatedOnly: false,
+            pathogenIds: ["salmonella_chicken"],
+            doneness: [
+                .init(id: "tender_75", label: "Tender", targetCoreC: 75, textureWindowC: 73...80,
+                      minLogReduction: ["salmonella_chicken": 7.0],
+                      summary: "Bone-in dark meat: collagen renders, juicy, falls cleanly off the bone."),
+            ],
+            diffusivityM2S: 1.35e-7, geometryShape: .cylinder, defaultThicknessM: 0.05,
+            defaultDonenessId: "tender_75", userSelectableDoneness: false
         ),
         MeatProfile(
             id: "turkey_breast", label: "Turkey Breast", icon: "bird",
