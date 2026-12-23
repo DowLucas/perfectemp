@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// Onboarding screen that walks the user from "power on your probe" → connected
 /// in a single flow. Auto-advances to `SetupView` as soon as a probe reports
@@ -6,11 +7,18 @@ import SwiftUI
 struct ScanView: View {
     @Binding var path: NavigationPath
     @Environment(BLEManager.self) private var ble
+    @Environment(\.modelContext) private var modelContext
 
     /// Set once we've navigated so we don't push twice on re-renders.
     @State private var pushedProbeID: UUID?
+    /// True once the automatic post-connection navigation has fired.
+    @State private var hasAutoAdvanced = false
     /// Shown after a few seconds with no probe — nudges the user to troubleshoot.
     @State private var showTroubleshooting = false
+    /// In-progress cook found at connection time, awaiting user choice.
+    @State private var resumeCandidate: CookRecord?
+    /// Probe ID that triggered the resume prompt — needed to navigate after choice.
+    @State private var resumeProbeID: UUID?
 
     private var connectedSession: ProbeSession? {
         ble.sessions.values.first { $0.connectionState == .connected }
@@ -21,39 +29,59 @@ struct ScanView: View {
         ble.sessions.values.first { $0.connectionState != .disconnected }
     }
 
+    /// The probe is connected and we've already auto-advanced once (the user
+    /// came back here, e.g. after finishing a cook) — offer a manual start.
+    private var readyForAnotherCook: Bool {
+        connectedSession != nil && hasAutoAdvanced
+    }
+
     var body: some View {
-        VStack(spacing: 32) {
+        VStack(spacing: 28) {
             Spacer()
 
             statusIcon
+                .frame(width: 220, height: 220)
                 .frame(maxWidth: .infinity)
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Text(headline)
-                    .font(.title2.weight(.semibold))
+                    .font(.title.weight(.bold))
                     .multilineTextAlignment(.center)
+                    .contentTransition(.opacity)
                 Text(subhead)
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
+            .animation(.easeInOut(duration: 0.3), value: headline)
 
             if showTroubleshooting && connectedSession == nil {
                 troubleshootingCard
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 8)
             }
 
             Spacer()
 
             if !ble.isBluetoothOn {
                 bluetoothOffCTA
+            } else if readyForAnotherCook, let id = connectedSession?.id {
+                Button {
+                    advance(probeID: id)
+                } label: {
+                    Label("Start a cook", systemImage: "flame.fill")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding()
+        .padding(Theme.screenPadding)
+        .background(Theme.background.ignoresSafeArea())
+        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: readyForAnotherCook)
         .navigationTitle("PerfecTemp")
         .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.success, trigger: connectedSession?.id) { _, new in new != nil }
         .onAppear { startIfNeeded() }
         .onChange(of: ble.isBluetoothOn) { _, on in
             if on { startIfNeeded() }
@@ -62,8 +90,40 @@ struct ScanView: View {
             guard let id, pushedProbeID != id else { return }
             pushedProbeID = id
             // brief delay so the user sees the "Connected!" confirmation
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                path.append(AppRoute.setup(probeID: id))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                advance(probeID: id)
+                hasAutoAdvanced = true
+            }
+        }
+        .confirmationDialog(
+            resumePrompt,
+            isPresented: Binding(
+                get: { resumeCandidate != nil },
+                set: { if !$0 { resumeCandidate = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Resume Cook") {
+                if let probeID = resumeProbeID, let id = resumeCandidate?.id {
+                    resumeCandidate = nil
+                    path.append(AppRoute.cook(probeID: probeID, resumeRecordID: id))
+                }
+            }
+            Button("Start New", role: .destructive) {
+                if let record = resumeCandidate {
+                    ResumeService.discard(record, in: modelContext)
+                }
+                if let probeID = resumeProbeID {
+                    resumeCandidate = nil
+                    path.append(AppRoute.setup(probeID: probeID))
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                resumeCandidate = nil
+            }
+        } message: {
+            if let r = resumeCandidate {
+                Text(resumeMessage(for: r))
             }
         }
         .task {
@@ -80,31 +140,44 @@ struct ScanView: View {
     @ViewBuilder
     private var statusIcon: some View {
         if let session = connectedSession {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 80))
-                .foregroundStyle(.green)
-                .transition(.scale.combined(with: .opacity))
-                .accessibilityLabel("Connected to \(session.name ?? "probe")")
+            ZStack {
+                Circle().fill(Theme.done.opacity(0.14))
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 96))
+                    .foregroundStyle(Theme.done)
+                    .symbolEffect(.bounce, value: session.id)
+            }
+            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .accessibilityLabel("Connected to \(session.name ?? "probe")")
         } else if workingSession != nil {
-            Image(systemName: "bolt.horizontal.circle")
-                .font(.system(size: 80))
-                .foregroundStyle(.blue)
-                .symbolEffect(.pulse, options: .repeating)
+            ZStack {
+                PulseRings(color: Theme.amber, period: 1.2)
+                probeGlyph(color: Theme.amber)
+            }
         } else if ble.isBluetoothOn {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 80))
-                .foregroundStyle(.blue)
-                .symbolEffect(.variableColor.iterative, options: .repeating)
+            ZStack {
+                PulseRings(color: Theme.ember)
+                probeGlyph(color: Theme.ember)
+            }
         } else {
             Image(systemName: "bolt.slash.circle")
-                .font(.system(size: 80))
+                .font(.system(size: 96))
                 .foregroundStyle(.secondary)
         }
     }
 
+    private func probeGlyph(color: Color) -> some View {
+        Image(systemName: "thermometer.medium")
+            .font(.system(size: 44, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 96, height: 96)
+            .background(color.gradient, in: Circle())
+            .shadow(color: color.opacity(0.5), radius: 16)
+    }
+
     private var headline: String {
         if let session = connectedSession {
-            return "Connected to \(session.name ?? "probe")"
+            return readyForAnotherCook ? "Probe ready" : "Connected to \(session.name ?? "probe")"
         }
         if let session = workingSession {
             return "Connecting to \(session.name ?? "probe")..."
@@ -115,9 +188,18 @@ struct ScanView: View {
         return "Looking for your probe…"
     }
 
+    private var resumePrompt: String {
+        "Continue your cook?"
+    }
+
+    private func resumeMessage(for record: CookRecord) -> String {
+        let started = record.startedAt.formatted(.relative(presentation: .named))
+        return "\(record.profileLabel) · \(record.donenessLabel) — started \(started)."
+    }
+
     private var subhead: String {
         if connectedSession != nil {
-            return "Taking you to cook setup."
+            return readyForAnotherCook ? "What are we cooking next?" : "Taking you to cook setup."
         }
         if workingSession != nil {
             return "Hold tight — this usually takes a second."
@@ -140,9 +222,7 @@ struct ScanView: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .card()
     }
 
     private func bullet(_ text: String) -> some View {
@@ -155,16 +235,21 @@ struct ScanView: View {
     private var bluetoothOffCTA: some View {
         Link(destination: URL(string: UIApplication.openSettingsURLString)!) {
             Text("Open Settings")
-                .font(.body.weight(.medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
-                .foregroundStyle(.white)
         }
-        .padding(.horizontal, 24)
+        .buttonStyle(PrimaryButtonStyle())
     }
 
     // MARK: - Actions
+
+    /// Go to setup, or offer to resume if a cook is still in progress.
+    private func advance(probeID id: UUID) {
+        if let active = ResumeService.latestActive(in: modelContext) {
+            resumeProbeID = id
+            resumeCandidate = active
+        } else {
+            path.append(AppRoute.setup(probeID: id))
+        }
+    }
 
     private func startIfNeeded() {
         guard ble.isBluetoothOn, !ble.isScanning else { return }

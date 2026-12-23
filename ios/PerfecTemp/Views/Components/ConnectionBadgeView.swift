@@ -5,11 +5,12 @@ struct ConnectionBadgeView: View {
 
     var body: some View {
         Label(label, systemImage: icon)
-            .font(.caption2.weight(.medium))
+            .font(.caption.weight(.semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .background(color.opacity(0.15), in: Capsule())
+            .animation(.easeInOut(duration: 0.3), value: label)
     }
 
     private var label: String {
@@ -34,10 +35,10 @@ struct ConnectionBadgeView: View {
 
     private var color: Color {
         switch state {
-        case .connected:    .green
+        case .connected:    Theme.done
         case .connecting,
-             .reconnecting: .orange
-        case .scanning:     .blue
+             .reconnecting: Theme.amber
+        case .scanning:     Theme.cool
         case .disconnected: .secondary
         }
     }

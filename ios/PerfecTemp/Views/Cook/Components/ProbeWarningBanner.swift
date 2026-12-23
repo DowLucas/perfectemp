@@ -9,16 +9,15 @@ struct ProbeWarningBanner: View {
 
     var body: some View {
         if !messages.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(messages, id: \.self) { message in
                     Label(message, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.red)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.coal)
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            .card(tint: Theme.coal)
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 

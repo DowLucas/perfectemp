@@ -1,30 +1,39 @@
 import SwiftUI
 
-/// A small metric card with a label and a value.
+/// A compact metric tile: icon + caption above a large rounded value.
 struct StatCard: View {
     let label: String
     let value: String
     var systemImage: String? = nil
+    var tint: Color = .secondary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                if let icon = systemImage {
-                    Image(systemName: icon)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .foregroundStyle(tint)
                 }
                 Text(label)
-                    .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
+            .font(.caption.weight(.medium))
+
             Text(value)
-                .font(.system(.body, design: .rounded).monospacedDigit())
-                .fontWeight(.semibold)
-                .foregroundStyle(.primary)
+                .font(Theme.numeric(22, weight: .semibold))
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.3), value: value)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

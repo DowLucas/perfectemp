@@ -10,13 +10,20 @@ struct SetupView: View {
 
     @State private var vm = SetupViewModel()
     @State private var donenessForProfile: MeatProfile?
+    #if DEBUG
+    @State private var didAutoStartDemo = false
+    #endif
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("What are you cooking?")
-                    .font(.title2.weight(.semibold))
-                    .padding(.horizontal)
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("What are you cooking?")
+                        .font(.largeTitle.weight(.bold))
+                    Text("Pick the cut. The engine works out pull temperature, carryover and safety.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
 
                 MeatGridView { profile in
                     vm.selectProfile(profile.id)
@@ -26,12 +33,21 @@ struct SetupView: View {
                         startCook()
                     }
                 }
-                .padding(.horizontal)
             }
-            .padding(.vertical)
+            .padding(Theme.screenPadding)
         }
+        .background(Theme.background.ignoresSafeArea())
         .navigationTitle("New Cook")
         .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.selection, trigger: vm.selectedProfileId)
+        #if DEBUG
+        .task {
+            guard let id = DemoMode.meatID, MeatProfiles.get(id) != nil, !didAutoStartDemo else { return }
+            didAutoStartDemo = true
+            vm.selectProfile(id)
+            startCook()
+        }
+        #endif
         .sheet(item: $donenessForProfile) { profile in
             DonenessSheet(profile: profile) { doneness in
                 vm.selectedDonenessId = doneness.id
@@ -39,12 +55,13 @@ struct SetupView: View {
                 startCook()
             }
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
     private func startCook() {
         vm.persist()
-        path.append(AppRoute.cook(probeID: probeID))
+        path.append(AppRoute.cook(probeID: probeID, resumeRecordID: nil))
     }
 }
 
@@ -57,13 +74,14 @@ private struct MeatGridView: View {
 
     var body: some View {
         LazyVGrid(columns: cols, spacing: 12) {
-            ForEach(MeatProfiles.all) { profile in
+            ForEach(Array(MeatProfiles.all.enumerated()), id: \.element.id) { index, profile in
                 Button {
                     onSelect(profile)
                 } label: {
                     MeatCard(profile: profile)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableCardStyle())
+                .staggeredAppear(index: index)
             }
         }
     }
@@ -71,6 +89,8 @@ private struct MeatGridView: View {
 
 private struct MeatCard: View {
     let profile: MeatProfile
+
+    private var style: MeatStyle { .forProfile(id: profile.id) }
 
     private var hint: String {
         if profile.userSelectableDoneness { return "Choose doneness" }
@@ -82,25 +102,31 @@ private struct MeatCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: profile.icon)
-                .font(.title2)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 36, height: 36)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        VStack(alignment: .leading, spacing: 10) {
+            Text(style.emoji)
+                .font(.system(size: 30))
+                .frame(width: 54, height: 54)
+                .background(style.tint.opacity(0.16), in: Circle())
 
-            Text(profile.label)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(profile.label)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2, reservesSpace: false)
 
-            Text(hint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                Text(hint)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -114,13 +140,18 @@ private struct DonenessSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 10) {
-                    ForEach(profile.doneness) { level in
-                        DonenessCard(level: level) { onSelect(level) }
+                    ForEach(Array(profile.doneness.enumerated()), id: \.element.id) { index, level in
+                        DonenessCard(
+                            level: level,
+                            isRecommended: level.id == profile.defaultDonenessId
+                        ) { onSelect(level) }
+                        .staggeredAppear(index: index)
                     }
                 }
-                .padding()
+                .padding(Theme.screenPadding)
             }
-            .navigationTitle(profile.label)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("\(MeatStyle.forProfile(id: profile.id).emoji) \(profile.label)")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -128,6 +159,7 @@ private struct DonenessSheet: View {
 
 private struct DonenessCard: View {
     let level: DonenessLevel
+    let isRecommended: Bool
     let onTap: () -> Void
 
     private var holdText: String? {
@@ -139,19 +171,31 @@ private struct DonenessCard: View {
     var body: some View {
         Button(action: onTap) {
             HStack(alignment: .center, spacing: 14) {
-                VStack(spacing: 0) {
+                // Swatch approximating the cooked interior at this temperature.
+                VStack(spacing: -2) {
                     Text("\(Int(level.targetCoreC))")
-                        .font(.title.weight(.bold))
-                        .monospacedDigit()
+                        .font(Theme.numeric(22))
                     Text("°C")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.weight(.semibold))
+                        .opacity(0.85)
                 }
-                .frame(width: 56)
+                .foregroundStyle(.white)
+                .frame(width: 60, height: 60)
+                .background(level.interiorColor.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(level.label)
-                        .font(.body.weight(.medium))
+                    HStack(spacing: 6) {
+                        Text(level.label)
+                            .font(.body.weight(.semibold))
+                        if isRecommended {
+                            Text("Recommended")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Theme.ember)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Theme.ember.opacity(0.15), in: Capsule())
+                        }
+                    }
                     if let summary = level.summary {
                         Text(summary)
                             .font(.footnote)
@@ -161,7 +205,7 @@ private struct DonenessCard: View {
                     if let hold = holdText {
                         Label(hold, systemImage: "clock")
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Theme.amber)
                     }
                 }
                 Spacer(minLength: 0)
@@ -169,11 +213,15 @@ private struct DonenessCard: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(14)
+            .padding(12)
             .frame(maxWidth: .infinity)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                    .strokeBorder(isRecommended ? Theme.ember.opacity(0.5) : Theme.hairline)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableCardStyle())
     }
 }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 import SwiftData
-import Charts
+import PerfecTempEngine
 
 struct CookDetailView: View {
 
@@ -16,100 +16,93 @@ struct CookDetailView: View {
     var body: some View {
         Group {
             if let record = matches.first {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        summarySection(record)
-                        chartSection(record)
-                    }
-                    .padding()
-                }
-                .navigationTitle(record.profileLabel)
-                .navigationBarTitleDisplayMode(.large)
+                CookDetailContent(record: record)
             } else {
                 ContentUnavailableView("Record not found", systemImage: "questionmark.circle")
             }
         }
+        .background(Theme.background.ignoresSafeArea())
+    }
+}
+
+private struct CookDetailContent: View {
+    let record: CookRecord
+
+    // Decoded once on appear — `record.samples` / `record.score` parse a JSON blob.
+    @State private var readings: [TemperatureSample] = []
+    @State private var score: CookScore?
+
+    private var doneness: DonenessLevel? { record.makeConfig()?.doneness }
+    private var stage: StageStyle { .forRawState(record.finalState) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.sectionSpacing) {
+                header
+
+                if let score {
+                    CookScoreCard(score: score)
+                }
+
+                statsGrid
+
+                if !readings.isEmpty {
+                    TempChartView(
+                        readings: readings,
+                        pullC: nil,
+                        targetC: doneness?.targetCoreC,
+                        height: 220
+                    )
+                }
+            }
+            .padding(Theme.screenPadding)
+        }
+        .navigationTitle(record.profileLabel)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: record.id) {
+            readings = record.samples.map { TemperatureSample(ts: $0.ts, tempC: $0.tempC) }
+            score = record.score
+        }
     }
 
-    // MARK: Summary
+    private var header: some View {
+        HStack(spacing: 14) {
+            Text(MeatStyle.forProfile(id: record.profileId).emoji)
+                .font(.system(size: 40))
+                .frame(width: 68, height: 68)
+                .background(MeatStyle.forProfile(id: record.profileId).tint.opacity(0.16), in: Circle())
 
-    @ViewBuilder
-    private func summarySection(_ record: CookRecord) -> some View {
-        GroupBox("Summary") {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                summaryRow("Profile", record.profileLabel)
-                summaryRow("Doneness", record.donenessLabel)
-                summaryRow("Method", record.cookMethod.replacingOccurrences(of: "_", with: " ").capitalized)
-                summaryRow("Final state", record.finalState.replacingOccurrences(of: "_", with: " ").capitalized)
-                if let temp = record.finalTempC {
-                    summaryRow("Final temp", String(format: "%.1f °C", temp))
-                }
-                if let duration = record.duration {
-                    summaryRow("Duration", formattedDuration(duration))
-                }
-                summaryRow("Started", record.startedAt.formatted(date: .abbreviated, time: .shortened))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(record.profileLabel)
+                    .font(.title2.weight(.bold))
+                Text(record.donenessLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var statsGrid: some View {
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return LazyVGrid(columns: columns, spacing: 10) {
+            StatCard(label: "Finished as", value: stage.title,
+                     systemImage: stage.symbol, tint: stage.color)
+            if let duration = record.duration {
+                StatCard(label: "Cook time", value: Format.duration(duration),
+                         systemImage: "clock", tint: Theme.ember)
+            }
+            if let temp = record.finalTempC {
+                StatCard(label: "Final temp", value: String(format: "%.1f°C", temp),
+                         systemImage: "thermometer.medium", tint: Theme.coal)
+            }
+            if let doneness {
+                StatCard(label: "Target", value: String(format: "%.0f°C", doneness.targetCoreC),
+                         systemImage: "scope", tint: Theme.done)
             }
         }
-    }
-
-    private func summaryRow(_ label: String, _ value: String) -> some View {
-        GridRow {
-            Text(label)
-                .foregroundStyle(.secondary)
-                .gridColumnAlignment(.leading)
-            Text(value)
-                .fontWeight(.medium)
-                .gridColumnAlignment(.leading)
-        }
-    }
-
-    // MARK: Chart
-
-    @ViewBuilder
-    private func chartSection(_ record: CookRecord) -> some View {
-        let samples = record.samples
-        if samples.isEmpty {
-            EmptyView()
-        } else {
-            GroupBox("Temperature") {
-                Chart {
-                    ForEach(samples, id: \.ts) { sample in
-                        LineMark(
-                            x: .value("Time", sample.ts),
-                            y: .value("Temp (°C)", sample.tempC)
-                        )
-                        .foregroundStyle(Color.accentColor)
-                        .interpolationMethod(.catmullRom)
-                    }
-                    if let finalTemp = record.finalTempC {
-                        RuleMark(y: .value("Final", finalTemp))
-                            .foregroundStyle(.orange)
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4]))
-                            .annotation(position: .trailing, alignment: .leading) {
-                                Text(String(format: "%.0f°", finalTemp))
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                            }
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                        AxisGridLine()
-                        AxisTick()
-                        AxisValueLabel(format: .dateTime.hour().minute())
-                    }
-                }
-                .chartYAxisLabel("°C")
-                .frame(height: 220)
-            }
-        }
-    }
-
-    // MARK: Helpers
-
-    private func formattedDuration(_ seconds: TimeInterval) -> String {
-        let mins = Int(seconds) / 60
-        let secs = Int(seconds) % 60
-        return mins > 0 ? "\(mins) min \(secs) sec" : "\(secs) sec"
     }
 }

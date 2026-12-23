@@ -111,6 +111,38 @@ Web Bluetooth is required. Works in:
 
 Does **not** work in Safari, Firefox, or any iOS browser.
 
+## Native iOS app
+
+`ios/` holds a SwiftUI app (iOS 17+) built on the same cook science, in the
+`PerfecTempEngine` Swift package. The Xcode project is generated:
+
+```bash
+cd ios
+xcodegen generate
+open PerfecTemp.xcodeproj
+(cd PerfecTempEngine && swift test)   # engine + scoring tests
+```
+
+- `PerfecTemp/Views/Design/` — design tokens (`Theme`), card chrome and the
+  animation layers (embers, confetti, pulse rings). Views use these instead of
+  hard-coded colours.
+- `PerfecTempEngine/.../CookScore.swift` — the precision score and stage
+  progress shown in the UI. Scores derive from measured peak core temperature
+  vs. the doneness texture window, not arbitrary points.
+
+### Running without a probe
+
+Debug builds include a simulated probe (`PerfecTemp/Debug/DemoMode.swift`).
+Pass launch arguments in the scheme or via `simctl`:
+
+```bash
+xcrun simctl launch booted com.lucasdow.perfectemp \
+  -demoProbe YES -demoMeat beef_steak -demoAutoFinish YES
+```
+
+`-demoTab history` opens on the History tab. None of this is compiled into
+release builds.
+
 ## License
 
 MIT

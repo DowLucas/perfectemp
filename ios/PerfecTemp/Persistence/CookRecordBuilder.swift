@@ -3,6 +3,24 @@ import PerfecTempEngine
 
 struct CookRecordBuilder {
 
+    /// Build a freshly-started, in-progress record (endedAt == nil).
+    /// Insert into a `ModelContext` immediately so it survives app termination.
+    static func makeActive(config: CookConfig, startedAt: Date = Date()) -> CookRecord {
+        CookRecord(
+            profileId: config.profile.id,
+            profileLabel: config.profile.label,
+            donenessId: config.doneness.id,
+            donenessLabel: config.doneness.label,
+            cookMethod: config.cookMethod.rawValue,
+            thicknessM: config.thicknessM,
+            startedAt: startedAt,
+            endedAt: nil,
+            finalTempC: nil,
+            finalState: CookState.heating.rawValue,
+            samplesData: Data("[]".utf8)
+        )
+    }
+
     /// Build a `CookRecord` ready for `modelContext.insert()`.
     /// - Parameters:
     ///   - config: The cook configuration used for the session.

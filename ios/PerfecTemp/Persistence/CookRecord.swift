@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import PerfecTempEngine
 
 // MARK: - TemperatureSamplePayload
 // Lightweight Codable DTO — intentionally decoupled from the BLE layer's TemperatureSample.
@@ -80,5 +81,32 @@ final class CookRecord {
     /// Wall-clock duration, available once endedAt is set.
     var duration: TimeInterval? {
         endedAt.map { $0.timeIntervalSince(startedAt) }
+    }
+
+    /// True while the cook is in progress (no end timestamp yet).
+    var isActive: Bool { endedAt == nil }
+
+    /// Reconstruct the engine configuration that started this cook.
+    /// Returns nil if the saved profile/doneness no longer exists in the catalog.
+    func makeConfig() -> CookConfig? {
+        guard
+            let profile = MeatProfiles.get(profileId),
+            let doneness = profile.doneness.first(where: { $0.id == donenessId }),
+            let method = CookMethod(rawValue: cookMethod)
+        else { return nil }
+        return CookConfig(profile: profile, doneness: doneness,
+                          thicknessM: thicknessM, cookMethod: method)
+    }
+}
+
+// MARK: - Scoring
+
+extension CookRecord {
+    /// Precision score for this cook, derived from its stored samples.
+    /// Nil if there are no samples or the doneness left the catalog.
+    /// Decodes the sample blob — cache the result rather than calling per frame.
+    var score: CookScore? {
+        guard let doneness = makeConfig()?.doneness else { return nil }
+        return CookScore(samplesC: samples.map(\.tempC), doneness: doneness)
     }
 }
