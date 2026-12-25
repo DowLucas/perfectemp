@@ -123,25 +123,40 @@ open PerfecTemp.xcodeproj
 (cd PerfecTempEngine && swift test)   # engine + scoring tests
 ```
 
-- `PerfecTemp/Views/Design/` — design tokens (`Theme`), card chrome and the
-  animation layers (embers, confetti, pulse rings). Views use these instead of
-  hard-coded colours.
-- `PerfecTempEngine/.../CookScore.swift` — the precision score and stage
-  progress shown in the UI. Scores derive from measured peak core temperature
-  vs. the doneness texture window, not arbitrary points.
+- `PerfecTempEngine/` — when to pull, when it is safe, the forecast, which alerts
+  are due, and the precision score. No UI, all of it tested on the Mac.
+- `PerfecTemp/Cook/` — the running cook. `CookCoordinator` is created at launch,
+  before any screen, because iOS may start the app in the background.
+- `PerfecTemp/BLE/`, `PerfecTemp/Notifications/` — the probe, and everything that
+  makes a sound.
+- `Shared/` — colours, fonts, the drawing of the meat and the Live Activity data,
+  used by both the app and the widget.
+- `PerfecTempWidgets/` — Lock Screen card and Dynamic Island.
+
+### With the phone locked
+
+The app keeps reading the probe over Bluetooth and updates the Lock Screen card.
+Every alert is a local notification with sound. If the probe or the app goes
+quiet, a backup alert set for the predicted time still arrives. On iOS 26 and
+later, "Ring like an alarm" under the bell also sounds in silent mode.
+
+Force-quitting the app stops the readings. The backup alert still arrives.
+
+See [the design](docs/superpowers/specs/2026-12-23-cut-and-curve-design.md) for
+the reasoning and the limits.
 
 ### Running without a probe
 
-Debug builds include a simulated probe (`PerfecTemp/Debug/DemoMode.swift`).
-Pass launch arguments in the scheme or via `simctl`:
+Debug builds include a simulated probe. Pass launch arguments in the scheme or
+via `simctl`. `PerfecTemp/Debug/DemoMode.swift` lists them all:
 
 ```bash
 xcrun simctl launch booted com.lucasdow.perfectemp \
-  -demoProbe YES -demoMeat beef_steak -demoAutoFinish YES
+  -demoProbe YES -demoScene cooking -demoMeat beef_steak -demoEta 45
 ```
 
-`-demoTab history` opens on the History tab. None of this is compiled into
-release builds.
+Demo cooks use their own store and never touch the real history. None of this is
+compiled into release builds.
 
 ## License
 

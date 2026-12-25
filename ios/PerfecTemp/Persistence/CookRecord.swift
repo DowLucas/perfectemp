@@ -8,6 +8,9 @@ import PerfecTempEngine
 struct TemperatureSamplePayload: Codable {
     var ts: Date
     var tempC: Double
+    /// False when the probe was somewhere else. Kept, because the engine needs
+    /// every reading to pick the cook up again.
+    var isMeat: Bool?
 }
 
 // MARK: - CookRecord
@@ -33,6 +36,20 @@ final class CookRecord {
     var samplesData: Data
 
     var notes: String?
+
+    // Added in 0.2. Optional, so existing stores migrate by themselves.
+
+    /// Probe that measures this cook, to find it again after a relaunch.
+    var probeID: UUID?
+    /// When the user said they pulled it. Once the cook has ended, also when
+    /// the engine noticed it by itself.
+    var pulledAt: Date?
+    /// When the user last put it back on the heat after a pull.
+    var backOnHeatAt: Date?
+    /// Peak a perfectly timed pull would have given (`CookFrame.idealPeakC`).
+    var idealPeakC: Double?
+    /// Whether the required log reduction was reached. Nil when none was needed.
+    var isSafe: Bool?
 
     // MARK: Init
 
@@ -104,9 +121,36 @@ final class CookRecord {
 extension CookRecord {
     /// Precision score for this cook, derived from its stored samples.
     /// Nil if there are no samples or the doneness left the catalog.
-    /// Decodes the sample blob — cache the result rather than calling per frame.
+    /// Decodes the sample blob: cache the result rather than calling per frame.
     var score: CookScore? {
         guard let doneness = makeConfig()?.doneness else { return nil }
-        return CookScore(samplesC: samples.map(\.tempC), doneness: doneness)
+        return CookScore(samplesC: rawCurve.withoutSettling().map(\.tempC), doneness: doneness, idealPeakC: idealPeakC)
+    }
+
+    /// Smoothed temperature curve for drawing.
+    func curve(maxPoints: Int) -> [CurvePoint] {
+        var smooth: Double?
+        return rawCurve.map { point in
+            let value = smooth.map { $0 + (point.tempC - $0) * 0.4 } ?? point.tempC
+            smooth = value
+            return CurvePoint(tS: point.tS, tempC: value)
+        }
+        .withoutSettling()
+        .thinned(to: maxPoints)
+    }
+
+    private var rawCurve: [CurvePoint] {
+        samples.filter { $0.isMeat != false }.map { CurvePoint(tS: $0.ts.timeIntervalSinceReferenceDate, tempC: $0.tempC) }
+    }
+}
+
+extension Array where Element == CurvePoint {
+    /// Drops the start where a warm probe was still settling into cold meat.
+    func withoutSettling() -> [CurvePoint] {
+        guard let first else { return self }
+        let settling = prefix { $0.tS - first.tS < 600 }
+        guard let coldest = settling.indices.min(by: { self[$0].tempC < self[$1].tempC }),
+              self[coldest].tempC < first.tempC - 1 else { return self }
+        return Array(self[coldest...])
     }
 }

@@ -86,6 +86,7 @@ extension ProbePeripheral: CBPeripheralDelegate {
               let tempC = CXLProtocol.decodeTemp(data)
         else { return }
 
-        session?.receive(tempC: tempC)
+        // CoreBluetooth calls back on the main queue (see BLEManager).
+        MainActor.assumeIsolated { session?.receive(tempC: tempC) }
     }
 }

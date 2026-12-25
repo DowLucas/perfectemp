@@ -30,6 +30,27 @@ final class SetupViewModel {
         selectedProfile?.doneness ?? []
     }
 
+    /// A cut and how done it should be.
+    struct Choice {
+        let profile: MeatProfile
+        let doneness: DonenessLevel
+
+        /// "Beef steak, medium rare, 55°". Food held until it is safe ends
+        /// above its target in a hot oven, so no temperature is promised.
+        var words: String {
+            let words = "\(MeatLook.forProfile(id: profile.id).name), \(doneness.word(for: profile.id).lowercased())"
+            return doneness.isHold ? words : "\(words), \(CookWords.temp(doneness.targetCoreC, decimals: 0))"
+        }
+    }
+
+    var choice: Choice? {
+        guard let profile = selectedProfile, let doneness = profile.doneness.first(where: { $0.id == selectedDonenessId }) else { return nil }
+        return Choice(profile: profile, doneness: doneness)
+    }
+
+    /// The previous cook's choice. Nil before the first cook.
+    private(set) var last: Choice?
+
     // MARK: - Init
 
     init() {
@@ -43,7 +64,7 @@ final class SetupViewModel {
         if let d = savedDoneness, profile.doneness.contains(where: { $0.id == d }) {
             selectedDonenessId = d
         } else {
-            selectedDonenessId = profile.doneness.first?.id ?? ""
+            selectedDonenessId = profile.defaultDonenessId
         }
 
         let savedMethod = defaults.string(forKey: DefaultsKeys.cookMethod)
@@ -51,6 +72,8 @@ final class SetupViewModel {
 
         let savedThickness = defaults.double(forKey: DefaultsKeys.thicknessM)
         thicknessM = savedThickness > 0 ? savedThickness : profile.defaultThicknessM
+
+        if defaults.string(forKey: DefaultsKeys.profileId) != nil { last = choice }
     }
 
     // MARK: - Persistence
@@ -74,24 +97,14 @@ final class SetupViewModel {
         thicknessM = profile.defaultThicknessM
     }
 
-    /// Shortcut for the single-tap path: pick a meat and accept the engine's
-    /// default doneness (used for poultry/ground/fish where the user doesn't
-    /// choose).
-    func selectProfileAndDefault(_ id: String) {
-        selectProfile(id)
-    }
-
     // MARK: - Build config
 
     func makeConfig() -> CookConfig? {
-        guard
-            let profile = selectedProfile,
-            let doneness = profile.doneness.first(where: { $0.id == selectedDonenessId })
-        else { return nil }
+        guard let choice else { return nil }
 
         return CookConfig(
-            profile: profile,
-            doneness: doneness,
+            profile: choice.profile,
+            doneness: choice.doneness,
             thicknessM: thicknessM,
             cookMethod: selectedCookMethod
         )

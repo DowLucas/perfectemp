@@ -1,9 +1,8 @@
-import SwiftUI
-import SwiftData
 import PerfecTempEngine
+import SwiftData
+import SwiftUI
 
 struct HistoryView: View {
-
     @Query(
         filter: #Predicate<CookRecord> { $0.endedAt != nil },
         sort: \CookRecord.startedAt,
@@ -13,118 +12,102 @@ struct HistoryView: View {
 
     @Environment(\.modelContext) private var modelContext
 
-    /// Scores keyed by record ID. Computed once per data change, because
-    /// scoring decodes each record's sample blob.
+    /// Keyed by record ID. Computed once per data change, because both decode
+    /// each record's sample blob.
     @State private var scores: [UUID: CookScore] = [:]
+    @State private var curves: [UUID: [CurvePoint]] = [:]
 
     var body: some View {
         Group {
             if records.isEmpty {
-                ContentUnavailableView {
-                    Label("No cooks yet", systemImage: "flame")
-                } description: {
-                    Text("Finish a cook and its temperature curve and precision score land here.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No cooks yet").font(.display(38))
+                    Text("Finish a cook and it shows up here with its curve and how close you got.")
+                        .font(.body(16))
+                        .foregroundStyle(Palette.secondary)
                 }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 List {
-                    Section {
-                        HistoryStatsHeader(cookCount: records.count, scores: Array(scores.values))
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
-                    }
-                    Section("Cooks") {
-                        ForEach(records) { record in
-                            NavigationLink(value: record.id) {
-                                HistoryRowView(record: record, score: scores[record.id])
-                            }
-                            .listRowBackground(Theme.surface)
+                    summary
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                    ForEach(records) { record in
+                        NavigationLink { ResultView(record: record) } label: {
+                            HistoryRow(record: record, score: scores[record.id], curve: curves[record.id] ?? [])
                         }
-                        .onDelete(perform: delete)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(Palette.control)
                     }
+                    .onDelete(perform: delete)
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(Palette.background.ignoresSafeArea())
         .navigationTitle("History")
-        .navigationDestination(for: UUID.self) { id in
-            CookDetailView(recordID: id)
-        }
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: records.map(\.id)) {
-            scores = Dictionary(uniqueKeysWithValues: records.compactMap { record in
-                record.score.map { (record.id, $0) }
-            })
+            for record in records where curves[record.id] == nil {
+                curves[record.id] = record.curve(maxPoints: 60)
+                scores[record.id] = record.score
+            }
         }
     }
 
-    private func delete(at offsets: IndexSet) {
-        for index in offsets {
-            modelContext.delete(records[index])
+    private var summary: some View {
+        let scored = records.compactMap { scores[$0.id] }
+        let bullseyes = scored.filter { $0.grade == .bullseye }.count
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(bullseyes == 1 ? "1 bullseye" : "\(bullseyes) bullseyes").font(.display(46)).trimmedDisplay(46)
+            Text(scored.isEmpty ? " " : "In \(records.count == 1 ? "1 cook" : "\(records.count) cooks"). Average precision \(scored.map(\.precision).reduce(0, +) / scored.count).")
+                .font(.body(16))
+                .foregroundStyle(Palette.secondary)
+                .padding(.top, 8)
         }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func delete(at offsets: IndexSet) {
+        for index in offsets { modelContext.delete(records[index]) }
         try? modelContext.save()
     }
 }
 
-// MARK: - Stats header
-
-private struct HistoryStatsHeader: View {
-    let cookCount: Int
-    let scores: [CookScore]
-
-    private var bullseyes: Int { scores.filter { $0.grade == .bullseye }.count }
-
-    private var averagePrecision: String {
-        guard !scores.isEmpty else { return "––" }
-        let mean = Double(scores.map(\.precision).reduce(0, +)) / Double(scores.count)
-        return "\(Int(mean.rounded()))"
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            StatCard(label: "Cooks", value: "\(cookCount)", systemImage: "flame.fill", tint: Theme.ember)
-            StatCard(label: "Bullseyes", value: "\(bullseyes)", systemImage: "scope", tint: Theme.done)
-            StatCard(label: "Precision", value: averagePrecision, systemImage: "chart.bar.fill", tint: Theme.amber)
-        }
-    }
-}
-
-// MARK: - Row
-
-private struct HistoryRowView: View {
-
+private struct HistoryRow: View {
     let record: CookRecord
     let score: CookScore?
+    let curve: [CurvePoint]
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(MeatStyle.forProfile(id: record.profileId).emoji)
-                .font(.title2)
-                .frame(width: 44, height: 44)
-                .background(MeatStyle.forProfile(id: record.profileId).tint.opacity(0.16), in: Circle())
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(record.profileLabel)
-                    .font(.headline)
-                Text("\(record.donenessLabel) · \(record.startedAt.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        let look = MeatLook.forProfile(id: record.profileId)
+        HStack(spacing: 14) {
+            Group {
+                if let score { CutThumbnail(look: look, curve: curve, peakC: score.peakC) } else { Color.clear }
             }
-
+            .frame(width: 84, height: 70)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(look.name).font(.body(17, strong: true))
+                Text(detail).font(.body(15)).foregroundStyle(Palette.secondary)
+            }
             Spacer(minLength: 8)
-
             if let score {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(score.precision)")
-                        .font(Theme.numeric(20))
-                        .foregroundStyle(score.grade.color)
-                    Text(score.grade.title)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("\(score.precision)").font(.display(30)).trimmedDisplay(30)
+                    Text("precision").font(.body(13)).foregroundStyle(Palette.secondary)
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String {
+        let word = record.makeConfig()?.doneness.word(for: record.profileId) ?? record.donenessLabel
+        let date = record.startedAt.formatted(.dateTime.day().month())
+        return record.isSafe == false ? "Not safe, \(date)" : "\(word), \(date)"
     }
 }

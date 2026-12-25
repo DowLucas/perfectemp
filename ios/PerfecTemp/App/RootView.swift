@@ -1,49 +1,24 @@
 import SwiftUI
 
-enum AppRoute: Hashable {
-    case setup(probeID: UUID)
-    case cook(probeID: UUID, resumeRecordID: UUID?)
-    case cookDetail(recordID: UUID)
-}
-
+/// Shows whatever the coordinator is doing: a cook, its result, or the start.
 struct RootView: View {
-    @State private var path = NavigationPath()
-    @State private var ble = BLEManager()
-    @State private var tab: Tab = .cook
-
-    private enum Tab { case cook, history }
+    @Environment(CookCoordinator.self) private var coordinator
 
     var body: some View {
-        TabView(selection: $tab) {
-            NavigationStack(path: $path) {
-                ScanView(path: $path)
-                    .navigationDestination(for: AppRoute.self) { route in
-                        switch route {
-                        case .setup(let probeID):
-                            SetupView(probeID: probeID, path: $path)
-                        case .cook(let probeID, let resumeRecordID):
-                            CookView(probeID: probeID, resumeRecordID: resumeRecordID, path: $path)
-                        case .cookDetail(let id):
-                            CookDetailView(recordID: id)
-                        }
-                    }
+        ZStack {
+            Palette.background.ignoresSafeArea()
+            if let cook = coordinator.cook {
+                CookView(cook: cook).transition(.opacity)
+            } else if let record = coordinator.finished {
+                ResultView(record: record, onDone: coordinator.closeResult).transition(.opacity)
+            } else {
+                PickView().transition(.opacity)
             }
-            .tabItem { Label("Cook", systemImage: "flame") }
-            .tag(Tab.cook)
-
-            NavigationStack {
-                HistoryView()
-            }
-            .tabItem { Label("History", systemImage: "clock") }
-            .tag(Tab.history)
         }
-        .environment(ble)
-        .tint(Theme.ember)
-        #if DEBUG
-        .onAppear {
-            DemoMode.installProbeIfRequested(into: ble)
-            if DemoMode.opensHistory { tab = .history }
-        }
-        #endif
+        .animation(.easeInOut(duration: 0.3), value: coordinator.cook?.record.id)
+        .animation(.easeInOut(duration: 0.3), value: coordinator.finished?.id)
+        .foregroundStyle(Palette.text)
+        .tint(Palette.text)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }

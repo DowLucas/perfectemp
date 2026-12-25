@@ -1,40 +1,43 @@
-import SwiftUI
 import SwiftData
-import UserNotifications
+import SwiftUI
 
 @main
 struct PerfecTempApp: App {
-    private let notificationService = CookNotificationService()
-
-    init() {
-        UNUserNotificationCenter.current().delegate = ForegroundNotificationDelegate.shared
-        notificationService.registerCategories()
-        let svc = notificationService
-        #if DEBUG
-        // Keep the permission prompt out of simulated-probe runs.
-        if DemoMode.isProbeEnabled { return }
-        #endif
-        Task { await svc.requestAuthorizationIfNeeded() }
-    }
+    @UIApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(\.cookNotificationService, notificationService)
+                .environment(CookCoordinator.shared)
+                .preferredColorScheme(.dark)
         }
         .modelContainer(PersistenceController.shared.container)
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: CookCoordinator.shared.didBecomeActive()
+            case .background: CookCoordinator.shared.didEnterBackground()
+            default: break
+            }
+        }
     }
 }
 
-// MARK: - Environment injection
+/// Runs before any scene, and also when iOS starts the app in the background.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        #if DEBUG
+        DemoMode.seed(PersistenceController.shared.container.mainContext)
+        #endif
+        CookCoordinator.shared.resumeAfterLaunch()
+        #if DEBUG
+        DemoMode.start(CookCoordinator.shared)
+        #endif
+        return true
+    }
 
-private struct CookNotificationServiceKey: EnvironmentKey {
-    @MainActor static let defaultValue: CookNotificationService = CookNotificationService()
-}
-
-extension EnvironmentValues {
-    var cookNotificationService: CookNotificationService {
-        get { self[CookNotificationServiceKey.self] }
-        set { self[CookNotificationServiceKey.self] = newValue }
+    func applicationWillTerminate(_ application: UIApplication) {
+        CookCoordinator.shared.cook?.save()
     }
 }

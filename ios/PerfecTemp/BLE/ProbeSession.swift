@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 import Observation
 
@@ -12,20 +11,11 @@ enum ConnectionState {
     case reconnecting
 }
 
-struct TemperatureSample: Codable {
-    /// Wall-clock timestamp of this reading.
-    let ts: Date
-    /// Core temperature in Celsius.
-    let tempC: Double
-}
-
 // MARK: - ProbeSession
 
 /// Observable runtime state for a single CXL001 probe connection.
 ///
-/// All mutations are routed through `receive(_:)`, which must be called
-/// from any queue — it dispatches to MainActor internally via the subject.
-/// Consumers should read properties on the main thread (they are all @MainActor).
+/// All mutations are routed through `receive(tempC:)` on the main actor.
 @Observable
 @MainActor
 final class ProbeSession {
@@ -43,17 +33,11 @@ final class ProbeSession {
 
     var currentTempC: Double?
 
-    /// Ring buffer capped at 1800 samples (~30 min at 1 Hz, ~45 min at 1.5 s cadence).
-    private(set) var readings: [TemperatureSample] = []
-    private static let maxReadings = 1800
-
     // MARK: Engine bridge
 
-    /// Publish `(tS, tempC)` tuples so the cook engine can subscribe without
-    /// taking a strong reference to this session. `tS` uses
-    /// `Date.timeIntervalSinceReferenceDate` (seconds since 2001-01-01), matching
-    /// the engine's expectation of a monotonic time-interval in seconds.
-    nonisolated let temperaturePublisher = PassthroughSubject<(tS: TimeInterval, tempC: Double), Never>()
+    /// Called with every reading. `tS` is `Date.timeIntervalSinceReferenceDate`
+    /// (seconds since 2001-01-01), the clock the engine and the records use.
+    @ObservationIgnored var onReading: ((_ tS: TimeInterval, _ tempC: Double) -> Void)?
 
     // MARK: Init
 
@@ -64,24 +48,11 @@ final class ProbeSession {
 
     // MARK: Mutations
 
-    /// Called by `ProbePeripheral` when a new notification arrives.
-    /// Safe to call from any thread — MainActor hop is handled here.
-    nonisolated func receive(tempC: Double) {
-        let ts = Date()
-        let tS = ts.timeIntervalSinceReferenceDate
-
-        Task { @MainActor in
-            self.currentTempC = tempC
-
-            let sample = TemperatureSample(ts: ts, tempC: tempC)
-            self.readings.append(sample)
-            if self.readings.count > ProbeSession.maxReadings {
-                self.readings.removeFirst()
-            }
-
-            // Publish after state is updated so subscribers see consistent values.
-            self.temperaturePublisher.send((tS: tS, tempC: tempC))
-        }
+    /// Called by `ProbePeripheral` when a new notification arrives. Runs to the
+    /// end in place: in the background, iOS may suspend the app right after.
+    func receive(tempC: Double) {
+        currentTempC = tempC
+        onReading?(Date().timeIntervalSinceReferenceDate, tempC)
     }
 
     func updateConnectionState(_ state: ConnectionState) {

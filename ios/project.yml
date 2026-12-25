@@ -10,40 +10,81 @@ packages:
   PerfecTempEngine:
     path: ./PerfecTempEngine
 
+settings:
+  base:
+    MARKETING_VERSION: "0.2"
+    CURRENT_PROJECT_VERSION: "2"
+    SWIFT_VERSION: "5.10"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: AV39AJYC85
+    GENERATE_INFOPLIST_FILE: NO
+
 targets:
   PerfecTemp:
     type: application
     platform: iOS
     sources:
       - path: PerfecTemp
-    resources:
-      - path: PerfecTemp/Resources
+      - path: Shared
+        excludes: ["Fonts/*.txt"]
     dependencies:
       - package: PerfecTempEngine
         product: PerfecTempEngine
+      - target: PerfecTempWidgets
     info:
       path: PerfecTemp/Resources/Info.plist
       properties:
         CFBundleDisplayName: PerfecTemp
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSBluetoothAlwaysUsageDescription: "PerfecTemp uses Bluetooth to connect to your CXL001 meat thermometer probe."
         NSBluetoothPeripheralUsageDescription: "PerfecTemp connects to your CXL001 meat thermometer probe."
+        NSAlarmKitUsageDescription: "PerfecTemp can ring like an alarm when your food is ready, even in silent mode."
+        NSSupportsLiveActivities: true
         UIBackgroundModes:
           - bluetooth-central
+        UIAppFonts: &fonts
+          - BigShoulders-ExtraBold.ttf
+          - InstrumentSans-Medium.ttf
+          - InstrumentSans-SemiBold.ttf
         UILaunchScreen:
-          UIColorName: ""
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+    entitlements:
+      path: PerfecTemp/Resources/PerfecTemp.entitlements
+      properties:
+        com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lucasdow.perfectemp
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_VERSION: "5.10"
-        GENERATE_INFOPLIST_FILE: NO
-        CODE_SIGN_STYLE: Automatic
-        DEVELOPMENT_TEAM: AV39AJYC85
         ENABLE_PREVIEWS: YES
-        SWIFT_STRICT_CONCURRENCY: minimal
+
+  PerfecTempWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PerfecTempWidgets
+      - path: Shared
+        excludes: ["Fonts/*.txt"]
+    dependencies:
+      - package: PerfecTempEngine
+        product: PerfecTempEngine
+    info:
+      path: PerfecTempWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: PerfecTemp
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts: *fonts
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lucasdow.perfectemp.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
