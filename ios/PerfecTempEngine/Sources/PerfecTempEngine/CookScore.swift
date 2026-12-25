@@ -86,16 +86,21 @@ public struct CookScore: Sendable, Equatable {
     /// Signed deviation of peak from target (°C). Positive = hotter.
     public var deviationC: Double { peakC - targetC }
 
-    public init(peakC: Double, doneness: DonenessLevel) {
+    /// `idealPeakC` is the peak a perfectly timed pull would have given
+    /// (`CookFrame.idealPeakC`). Food that has to be held until it is safe can
+    /// end up above its target through no fault of the cook, so the target and
+    /// the top of the window move up with it.
+    public init(peakC: Double, doneness: DonenessLevel, idealPeakC: Double? = nil) {
+        let shiftC = max(0, (idealPeakC ?? doneness.targetCoreC) - doneness.targetCoreC)
         self.peakC = peakC
-        self.targetC = doneness.targetCoreC
-        let deviation = abs(peakC - doneness.targetCoreC)
+        self.targetC = doneness.targetCoreC + shiftC
+        let deviation = abs(peakC - targetC)
         self.precision = Int(max(0, 100 - Self.pointsPerDegreeC * deviation).rounded())
 
         let window = doneness.textureWindowC
         if peakC < window.lowerBound {
             grade = .under
-        } else if peakC > window.upperBound {
+        } else if peakC > window.upperBound + shiftC {
             grade = .over
         } else if deviation <= Self.bullseyeToleranceC {
             grade = .bullseye
@@ -105,9 +110,9 @@ public struct CookScore: Sendable, Equatable {
     }
 
     /// Score a cook from its raw probe samples. Returns nil with no samples.
-    public init?(samplesC: [Double], doneness: DonenessLevel) {
+    public init?(samplesC: [Double], doneness: DonenessLevel, idealPeakC: Double? = nil) {
         guard let peak = Self.robustPeak(samplesC) else { return nil }
-        self.init(peakC: peak, doneness: doneness)
+        self.init(peakC: peak, doneness: doneness, idealPeakC: idealPeakC)
     }
 
     /// Peak of the median-filtered series, so one glitched reading cannot

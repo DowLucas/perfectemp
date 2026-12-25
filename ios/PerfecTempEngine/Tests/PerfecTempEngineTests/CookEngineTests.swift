@@ -119,7 +119,7 @@ final class CookEngineTests: XCTestCase {
         let engine = CookEngine(config: chickenJuicyConfig())
         // Slow ramp (0.1°C/s) keeps EMA lag under plausibility-gate margin.
         var t = 0.0
-        var probe = 40.0
+        var probe = 10.0
         while probe < 60.0 {
             _ = engine.ingest(tS: t, probeC: probe)
             t += 1; probe += 0.1
@@ -239,7 +239,7 @@ final class CookEngineTests: XCTestCase {
         let engine = CookEngine(config: steakConfig(doneness: "medium_rare"))
         // Gentle ramp up past target+tolerance (55+2=57°C).
         var t = 0.0
-        var probe = 40.0
+        var probe = 10.0
         while probe < 60.0 {
             _ = engine.ingest(tS: t, probeC: probe)
             t += 1; probe += 0.1
@@ -328,18 +328,21 @@ final class CookEngineTests: XCTestCase {
     // MARK: - Speculative resting (engine.md §11)
 
     func testSpeculativeRestingOnSustainedNegativeRate() {
-        let engine = CookEngine(config: steakConfig(doneness: "well", method: .oven))
-        // Ramp up into heating state without reaching pull.
-        var t = 0.0, probe = 20.0
-        while probe < 50.0 { _ = engine.ingest(tS: t, probeC: probe); t += 1; probe += 0.05 }
-        // Now gentle cooling — probe down 0.05 °C/s (~3 °C/min) for 60s.
-        var frame: CookFrame!
-        for _ in 0..<60 {
-            probe -= 0.05
-            frame = engine.ingest(tS: t, probeC: probe)
-            t += 1
+        // Close to the end cooling means it was taken off. Far from it, it is
+        // a dip: ending the cook there would call half-raw meat ready.
+        for (stopC, expected) in [(66.0, CookState.resting), (50.0, .heating)] {
+            let engine = CookEngine(config: steakConfig(doneness: "well", method: .oven))
+            var t = 0.0, probe = 20.0
+            while probe < stopC { _ = engine.ingest(tS: t, probeC: probe); t += 1; probe += 0.05 }
+            // Gentle cooling: 0.05 °C/s (~3 °C/min) for 75 s.
+            var frame: CookFrame!
+            for _ in 0..<75 {
+                probe -= 0.05
+                frame = engine.ingest(tS: t, probeC: probe)
+                t += 1
+            }
+            XCTAssertEqual(frame.state, expected, "\(stopC)")
         }
-        XCTAssertEqual(frame.state, .resting)
     }
 
     // MARK: - Frame roundtrip

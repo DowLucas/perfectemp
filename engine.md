@@ -291,7 +291,7 @@ Pull temperature is then:
 pull_core_c = target_core_c - carryover_c
 ```
 
-The engine recomputes carryover every frame because `T_core` is moving; the pull threshold drifts slightly as the cook progresses and the rate changes.
+`T_core` here is the core temperature at the pull, which is what we are solving for. The iOS engine solves it once by iterating `pull = target - carryover(pull)` (six rounds, the error shrinks about 30 times per round), so the pull temperature and the predicted peak stay put from the first reading. The web engine still recomputes carryover from the current core temperature every frame, so its pull threshold drifts by up to about 1.5 °C early in a cook. Both give the same moment to pull, because the two definitions meet exactly there.
 
 ---
 
@@ -307,6 +307,17 @@ When `r` is below a minimum threshold (0.05 °C/min) the ETA is reported as `ind
 
 The projection is refined against the EKF's decaying-rate process model for longer horizons; naive linear extrapolation over-predicts time for cooks approaching equilibrium.
 
+### A forecast that holds still (native engine)
+
+The probe flickers by 0.1 °C and an oven switches on and off. Projected an hour ahead with the EKF rate, that moved the shown time up to 30 times a minute in simulated cooks. The native engine therefore keeps two rates:
+
+- The EKF rate notices a change within seconds. It decides about the state, the rest and the probe.
+- `SteadyPace` is the slope of a straight line fitted to the last few minutes (weights decay over 120 s, needs 90 s of readings). Only the forecast uses it. It has no decay term, so a steady climb is forecast without bias.
+
+`SteadyTime` turns the forecast into the moment on screen. It shows nothing until the forecast has stayed within 10 % of the time left for 3 % of the time left, which skips the first minutes when the core has barely started to move. After that the moment only changes when it is off by more than 13 % of the time left, and at least 25 s. In simulated cooks of 35 to 143 minutes it changed 4 to 9 times.
+
+Neither affects when the engine says to pull or what it counts as safe. The forecast is still a straight line, so when the climb slows down the time moves later in a few steps.
+
 ---
 
 ## 8. Safety integrator
@@ -321,7 +332,7 @@ Only samples above a minimum meaningful temperature (48 °C) contribute; below t
 
 For whole-muscle cuts where `surface_contaminated_only = true`, the core integrator is informational only. A separate **surface integrator** runs against an estimated surface trajectory derived from the cook method. For direct-heat methods (grill, pan, broil), surface exceeds 120 °C within seconds of contact and the surface log-reduction closes in well under a minute; the engine simply credits this as satisfied after 60 seconds of cook time above method threshold.
 
-For ground, poultry, or mechanically tenderized cuts, the **core integrator is binding**. The engine will not emit `pull_now` until `L_p >= L_required` for every listed pathogen, even if the texture target has been reached. This is the case that makes a 60 °C "juicy chicken breast" legitimate: 60 °C held for roughly 35 minutes achieves the 7-log Salmonella reduction that 74 °C achieves instantly.
+For ground, poultry, or mechanically tenderized cuts, and for any doneness that lists a required log reduction (such as pork at 55 °C), the **core integrator is binding**. The engine will not emit `pull_now` until `L_p >= L_required` for every listed pathogen, even if the texture target has been reached. This is the case that makes a 60 °C "juicy chicken breast" legitimate: 60 °C held for roughly 35 minutes achieves the 7-log Salmonella reduction that 74 °C achieves instantly.
 
 ---
 
@@ -341,10 +352,21 @@ Transitions:
 - `heating -> approaching_pull` when `eta_to_pull_s <= 120`.
 - `approaching_pull -> pull_now` when `T_filtered >= pull_core_c` AND all binding safety ledgers closed.
 - `pull_now -> resting` on user acknowledgement or when rate goes negative (meat removed from heat).
-- `resting -> done` when rate has been below 0.1 °C/min for 60 s AND `t_rest >= minimum_rest_s`.
-- Any state `-> overshot` when `T_filtered > target_core_c + overshoot_tolerance` (default 2 °C).
+- `resting -> done` when the planned rest is over, or the rate has been below 0.1 °C/min for 60 s, AND all binding safety ledgers are closed. Food that needed a log reduction and did not get it never reaches `done`.
+- Any on-heat state `-> overshot` when `T_filtered > overshoot_from + overshoot_tolerance` (default 2 °C).
+
+`overshoot_from` is `target_core_c`, except for a doneness with a required log reduction. There it is the higher of the target and the core temperature at which the last ledger closed, and there is no overshoot before that. On a normal oven climb a 60 °C chicken breast passes 62 °C with less than half of its 7-log reduction done, so treating 62 °C as "too late" told the user to stop cooking unsafe meat. On that climb the ledger closes at about 65 to 69 °C, depending on the heating rate, and `pull_now` fires there.
 
 `overshot` is recoverable in the sense that the engine will still report a useful final state, but it is a failure of the pull logic and should be surfaced clearly.
+
+The native engine (`ios/PerfecTempEngine`) also has:
+
+- Explicit input. `markPulled()` goes to `resting` from any on-heat state, `markBackOnHeat()` goes back to `heating`.
+- Cooling only counts as "removed from heat" after the core has been seen to rise (0.2 °C/min for 30 s, or 3 °C in all for slow cooks). A room-temperature probe settling into cold meat cools too, and used to end in `done` with the meat at 5 °C.
+- Before `pull_now`, cooling must also be deep and late enough to be a rest: 1.5 °C below the peak, and that peak within 5 °C of the pull temperature (or above 48 °C when a log reduction is required). A steak that sagged by 0.8 °C at 33 °C used to end as `done`.
+- A rest the engine only assumed is taken back when the core climbs 2 °C again, or 2 °C past the expected carryover if the rest began at `pull_now`. What the user said with `markPulled()` is never overruled.
+- `markPulled(atS:)` takes the moment it happened, so a pull after a silence does not count the silence as rest.
+- A forecast of when it is right to pull (`eta_to_ready_s`, `ready_core_c`): the later of "at pull temperature" and "every ledger closed". For a linear climb the safety integral has a closed form, so with `k(T) = 10^((T - T_ref) / z) / D_ref` and rate `r`, the ledger closes at the `T1` where `z / (r ln 10) * (k(T1) - k(T0))` equals the missing log reduction.
 
 ---
 
@@ -356,7 +378,7 @@ The advice string is produced by a rule table over `(state, binding_safety, text
 |---------------------------------------------------------------------------|--------|
 | state = heating, rate high, eta > 15 min                                  | Continue cooking. |
 | state = approaching_pull, safety ok                                       | Pull in ~{eta} min. Rest {t_rest} min tented. |
-| state = approaching_pull, safety pending (poultry)                        | Hold temperature. Pasteurization completes in ~{t_safety} min. |
+| state = approaching_pull, safety pending (poultry)                        | Not safe yet. Ready in ~{t_ready} at {ready_core} °C. |
 | state = pull_now                                                          | Pull now. |
 | state = overshot, small                                                   | Pulled late. Rest uncovered to limit further rise. |
 | state = overshot, large                                                   | Past target. Serve as-is; next cook, pull {delta}°C earlier. |
@@ -368,14 +390,29 @@ The advice string is produced by a rule table over `(state, binding_safety, text
 
 | Failure                          | Detection                                      | Response |
 |----------------------------------|------------------------------------------------|----------|
-| Probe dislodged                  | Rate spike beyond physical gate, 3+ samples    | Flag `probe_suspect`, freeze safety integrator until clean samples return. |
+| Probe dislodged                  | Rate spike beyond physical gate, 3+ samples    | Flag `probe_suspect`, freeze safety integrator until clean samples return. The native engine does more, see "Is the probe in the meat?" below. |
 | Probe in fat pocket              | Rate anomalously high relative to model        | Flag, recommend reseating. Not auto-corrected. |
 | Probe touching bone              | Reading high, rate low, below model trajectory | Flag, recommend reseating. |
 | Cook interrupted (oven off)      | Sustained negative rate while state = heating  | Transition to `resting` speculatively, announce. |
 | Power loss / session resume      | Gap in telemetry > 30 s                        | Do not extrapolate across gap; safety integrator resumes only from new samples. |
 | Clock skew                       | Non-monotonic timestamps                       | Reject sample, log. |
 
-The safety integrator is **monotonic**: it only ever increases. Gaps in telemetry are treated as zero contribution (conservative). This means a session that was interrupted and resumed will under-report accumulated log-reduction, which is the correct direction of error.
+The safety integrator is **monotonic**: it only ever increases, with one exception in the native engine (a probe found in a colder spot, below). Between two readings the lower one counts. Gaps in telemetry are treated as zero contribution (conservative). This means a session that was interrupted and resumed will under-report accumulated log-reduction, which is the correct direction of error.
+
+### Is the probe in the meat? (native engine, `ProbeWatch`)
+
+The gate above only catches jumps of more than 0.5 °C/s. A probe that slides into oven air, or was washed in hot water just before, changes more slowly, and that heat used to count as bacteria killed. In a test, a probe at 78 °C put into 5 °C chicken said "pull now" after 9 seconds.
+
+A core changes slowly and air does not, so:
+
+- **Left the meat**: a rise of more than 12 °C/min, a fall of more than 6 °C/min, a reading above 100 °C, or, above 40 °C, a rise of more than twice the recent pace. From then on nothing is credited, there is no forecast, and no state that depends on temperature is entered. After 60 s the app asks to check the probe.
+- **Back in the meat**: calm for 30 s, and either at most 40 °C, or no hotter than the core can be by now at its old pace (+2 °C), or climbing evenly for 4 minutes. Air and water level off, meat keeps climbing. The last rule is also what a probe that was hot from the start has to pass.
+- **Back, but more than 3 °C colder**: another spot, whose history nobody measured. Its log reduction starts at zero.
+- Taking the probe out while the state is `pull_now` or `overshot` counts as pulling the meat.
+
+`WanderingProbeTests` runs random cooks in which the true core is known and the probe wanders. In 6000 of them the engine said "pull" or "safe" too early in 6, each time with the probe resting where it was at most about 7 °C hotter than the core. That is the limit of what one temperature can tell. A probe that lies in air which heats up as slowly and evenly as meat is not recognised either.
+
+The web engine has none of this. It does not credit held-back values or gaps, and shows `probe_suspect`.
 
 ---
 
