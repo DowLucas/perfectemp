@@ -73,6 +73,7 @@ const NOISE_MARGIN_C = 1.0
 const EMA_TAU_S = 8.0
 const RATE_SMOOTHING_TAU_S = 15.0
 const MIN_SAFETY_TEMP_C = 48.0
+const TELEMETRY_GAP_S = 30.0
 const APPROACHING_PULL_HORIZON_S = 120
 const OVERSHOOT_TOLERANCE_C = 2.0
 const MIN_RATE_FOR_ETA = 0.05 // °C/min
@@ -107,6 +108,10 @@ export class CookEngine {
   // private pullAcknowledgedT: number | null = null
   private peakDuringRest: number | null = null
   private restStartT: number | null = null
+  /** Previous reading, for the safety integrator. */
+  private lastCreditC: number | null = null
+  /** Core temperature when every required log reduction closed. */
+  private safeAtC: number | null = null
   private currentState: CookState = 'heating'
 
   constructor(config: CookConfig) {
@@ -128,6 +133,7 @@ export class CookEngine {
     const warnings: string[] = []
 
     // ── Plausibility gate ──────────────────────────────────────
+    let isHeldBack = false
     if (this.filteredC !== null) {
       const maxDelta = MAX_PHYSICAL_RATE_C_PER_S * dt + NOISE_MARGIN_C
       if (Math.abs(probeC - this.filteredC) > maxDelta) {
@@ -137,6 +143,7 @@ export class CookEngine {
         }
         // Use last known filtered value
         probeC = this.filteredC
+        isHeldBack = true
       } else {
         this.probeSuspectCount = 0
       }
@@ -158,11 +165,15 @@ export class CookEngine {
     }
 
     // ── Safety integrator ──────────────────────────────────────
-    if (probeC > MIN_SAFETY_TEMP_C) {
+    // Only heat that was measured counts: not a held-back value, not a gap in
+    // the readings, and between two readings the lower one.
+    const creditC = Math.min(probeC, this.lastCreditC ?? probeC)
+    this.lastCreditC = probeC
+    if (creditC > MIN_SAFETY_TEMP_C && !isHeldBack && dt <= TELEMETRY_GAP_S) {
       for (const p of this.pathogens) {
         const prev = this.logReductions.get(p.id) ?? 0
         const contribution =
-          (dt / 60.0) * Math.pow(10, (probeC - p.tRefC) / p.zC) / p.dRefMin
+          (dt / 60.0) * Math.pow(10, (creditC - p.tRefC) / p.zC) / p.dRefMin
         this.logReductions.set(p.id, prev + contribution)
       }
     }
@@ -236,8 +247,9 @@ export class CookEngine {
       // Surface-contaminated whole muscle: credit surface after 60s of cook time
       const surfaceCredited = surfaceOnly && cookTime > 60
 
-      // Binding = core must reach the integral (ground/poultry with required > 0)
-      const binding = !surfaceOnly && required > 0
+      // A doneness that asks for a log reduction needs it in the core, whether
+      // or not the raw cut is only contaminated on the surface.
+      const binding = required > 0
 
       return {
         pathogenId: p.id,
@@ -261,6 +273,17 @@ export class CookEngine {
   ) {
     const prev = this.currentState
 
+    // Past the target is only "too late" once it is safe to stop: before that
+    // the meat has to keep cooking, whatever the texture costs (engine.md §9).
+    const needsKill = Object.keys(this.config.doneness.minLogReduction).length > 0
+    if (needsKill && safetySatisfied && this.safeAtC === null) this.safeAtC = t
+    const overshootFromC = needsKill
+      ? this.safeAtC === null
+        ? Infinity
+        : Math.max(target, this.safeAtC)
+      : target
+    const isOvershot = t >= overshootFromC + OVERSHOOT_TOLERANCE_C
+
     // Track peak during resting
     if (prev === 'resting' || prev === 'pull_now') {
       if (this.peakDuringRest === null || t > this.peakDuringRest) {
@@ -270,7 +293,7 @@ export class CookEngine {
 
     switch (prev) {
       case 'heating':
-        if (t >= target + OVERSHOOT_TOLERANCE_C) {
+        if (isOvershot) {
           this.currentState = 'overshot'
         } else if (t >= pull && safetySatisfied) {
           this.currentState = 'pull_now'
@@ -280,7 +303,7 @@ export class CookEngine {
         break
 
       case 'approaching_pull':
-        if (t >= target + OVERSHOOT_TOLERANCE_C) {
+        if (isOvershot) {
           this.currentState = 'overshot'
         } else if (t >= pull && safetySatisfied) {
           this.currentState = 'pull_now'
@@ -288,7 +311,7 @@ export class CookEngine {
         break
 
       case 'pull_now':
-        if (t >= target + OVERSHOOT_TOLERANCE_C) {
+        if (isOvershot) {
           this.currentState = 'overshot'
         } else if (rate < -0.05) {
           // Temperature dropping = meat removed from heat
@@ -306,7 +329,7 @@ export class CookEngine {
         ) {
           this.currentState = 'done'
         }
-        if (t >= target + OVERSHOOT_TOLERANCE_C) {
+        if (isOvershot) {
           this.currentState = 'overshot'
         }
         break
@@ -337,7 +360,7 @@ export class CookEngine {
 
       case 'approaching_pull':
         if (!safetySatisfied) {
-          return 'Hold temperature. Pasteurization still accumulating.'
+          return 'Not safe yet. Keep cooking until pasteurization completes.'
         }
         if (eta !== null) {
           return `Pull in ~${formatDuration(eta)}. Rest ${restMin} min${this.config.restTented ? ' tented' : ''}.`
@@ -354,11 +377,12 @@ export class CookEngine {
         return 'Done. Serve.'
 
       case 'overshot': {
-        const over = t - target
+        // Never advise pulling below the temperature that made it safe.
+        const over = t - Math.max(target, this.safeAtC ?? target)
         if (over < 4) {
-          return `${over.toFixed(1)}°C over target. Rest uncovered to limit rise.`
+          return `${over.toFixed(1)}°C past the pull point. Rest uncovered to limit rise.`
         }
-        return `${over.toFixed(1)}°C past target. Next cook, pull ${Math.round(over)}°C earlier.`
+        return `${over.toFixed(1)}°C past the pull point. Next cook, pull ${Math.round(over)}°C earlier.`
       }
     }
   }
@@ -399,6 +423,7 @@ export class CookEngine {
     this.cookStartT = null
     this.peakDuringRest = null
     this.restStartT = null
+    this.safeAtC = null
     this.currentState = 'heating'
   }
 }

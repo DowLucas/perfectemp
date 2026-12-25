@@ -6,6 +6,7 @@ import {
   type CookMethod,
 } from '@/lib/meat-profiles'
 import { useProbeStore } from './probe-store'
+import type { Reading } from '@/lib/ble'
 
 interface CookStore {
   // Config
@@ -60,16 +61,17 @@ export const useCookStore = create<CookStore>((set, get) => ({
     set({ isActive: true, config, engine, frame: null })
 
     // Subscribe to probe readings
-    let lastReadingCount = 0
+    // By identity: the list stops growing once it is full (30 to 45 min).
+    let lastReading: Reading | undefined
     unsubscribeProbe = useProbeStore.subscribe((state) => {
       const { readings } = state
-      if (readings.length === lastReadingCount) return
-      lastReadingCount = readings.length
+      const latest = readings[readings.length - 1]
+      if (!latest || latest === lastReading) return
+      lastReading = latest
 
       const eng = get().engine
-      if (!eng || readings.length === 0) return
+      if (!eng) return
 
-      const latest = readings[readings.length - 1]
       const frame = eng.ingest(latest.ts / 1000, latest.tempC)
       set({ frame })
     })
